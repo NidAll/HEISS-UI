@@ -36,6 +36,28 @@
 .viewer-dock .icon-button:disabled:hover { background: transparent; color: hsl(var(--muted-foreground)); }
 .viewer-dock .danger-tone:hover { background: hsl(var(--destructive) / 0.22); color: hsl(var(--destructive-foreground)); }
 .viewer-dock .viewer-zoom { color: hsl(var(--foreground)); padding: 0 8px; min-width: 52px; }
+/* More: the actions not needed on every picture, in a menu that opens above the dock. */
+.viewer-more { position: relative; display: inline-flex; }
+.viewer-more-menu {
+  position: absolute; right: -8px; bottom: calc(100% + 14px);
+  display: grid; gap: 1px; min-width: 232px; padding: 6px;
+  border: 1px solid var(--surface-border); border-radius: var(--radius-md, 12px);
+  background: var(--surface-modal, hsl(var(--background)));
+  box-shadow: 0 16px 40px rgb(0 0 0 / .4);
+  animation: modal-fade var(--dur-fast, 120ms) var(--ease-out);
+}
+.viewer-more-menu hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--surface-border); }
+.viewer-more-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: calc(var(--radius) - 2px); background: none;
+  color: hsl(var(--foreground)); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer;
+}
+.viewer-more-item svg { flex: none; color: hsl(var(--muted-foreground)); }
+.viewer-more-item > span { flex: 1; }
+.viewer-more-item > :first-child { flex: none; display: inline-grid; place-items: center; }
+.viewer-more-item kbd { font: inherit; font-size: 11px; color: hsl(var(--muted-foreground)); }
+.viewer-more-item:hover, .viewer-more-item:focus-visible { background: hsl(var(--accent)); outline: none; }
+.viewer-more-item.is-danger, .viewer-more-item.is-danger svg { color: rgb(232 112 90); }
 
 .viewer-stage {
   position: relative;

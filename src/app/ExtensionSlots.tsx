@@ -153,13 +153,20 @@ export function ExtensionTileActions({ item, act }: { item: GalleryItem; act: (r
 }
 
 /** The viewer: dock icon buttons on a computer, labelled buttons in the phone bar. */
-export function ExtensionViewerActions({ item, phone = false }: { item: GalleryItem; phone?: boolean }) {
+/**
+ * The viewer's extension actions: icon buttons in the desktop dock, labelled buttons in the phone bar,
+ * or rows in the viewer's More menu (`menu` on a computer, `rows` in the phone's sheet).
+ */
+export function ExtensionViewerActions({ item, phone = false, variant = phone ? 'bar' : 'dock', onDone }: { item: GalleryItem; phone?: boolean; variant?: 'dock' | 'bar' | 'menu' | 'rows'; onDone?: () => void }) {
   const actions = itemActions(useLive(), 'viewer', item);
   return (
     <>
       {actions.map(({ key, action, context }) => {
         const Icon = action.icon;
-        return phone ? (
+        const run = () => { onDone?.(); action.run(item, context); };
+        if (variant === 'rows') return <button key={key} type="button" className="phone-row" onClick={run}><Icon size={20} /><span>{action.label}</span></button>;
+        if (variant === 'menu') return <button key={key} type="button" role="menuitem" className="viewer-more-item" onClick={run}><Icon size={15} /><span>{action.label}</span></button>;
+        return variant === 'bar' ? (
           <button key={key} type="button" onClick={() => { haptic('tap'); action.run(item, context); }}>
             <Icon size={21} /><span>{action.shortLabel || action.label}</span><HapticTarget />
           </button>

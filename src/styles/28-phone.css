@@ -161,7 +161,8 @@
 }
 .tile-overlay.is-phone .tile-more,
 .tile-overlay.is-phone .tile-hover-actions { display: none; }
-.tile-overlay.is-phone .tile-upscale:not(.is-active, .is-running) { display: none; }
+/* Smart upscale: the arrow stays on finished tiles, as on a computer (there is no hover to reveal it). */
+.tile-overlay.is-phone .tile-upscale { opacity: .92; }
 
 /* --------------------------------------------------------- Create pill */
 
@@ -522,6 +523,9 @@
   font-weight: 600;
 }
 .phone-step-default:disabled { opacity: .45; }
+.phone-upscale-choice { display: grid; gap: 8px; padding: 4px 16px 14px; }
+.phone-upscale-choice .phone-seg button { min-height: 40px; font-size: 14px; }
+.phone-upscale-choice small { color: hsl(var(--muted-foreground)); font-size: 12.5px; }
 .phone-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 .phone-seg button {
   min-height: 48px;

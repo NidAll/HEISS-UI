@@ -100,3 +100,15 @@
   font-weight: 550;
 }
 .styles-tool.is-phone .psn-browse:active { background: rgb(255 255 255 / .12); }
+
+/* One-click clear: a small × in the prompt box's top-right corner (desktop) and a Clear chip beside Recent (phone).
+   Both offer Undo in a toast. */
+.prompt-field { position: relative; display: grid; min-width: 0; }
+.prompt-field.has-clear > textarea { padding-right: 34px; }
+.prompt-clear {
+  position: absolute; top: 6px; right: 2px;
+  width: 26px; height: 26px; min-height: 26px; padding: 0;
+  border-radius: 999px; color: hsl(var(--muted-foreground));
+  opacity: .7; transition: opacity 120ms var(--ease-out), background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+.prompt-clear:hover, .prompt-clear:focus-visible { opacity: 1; color: hsl(var(--foreground)); background: rgb(255 255 255 / .08); }

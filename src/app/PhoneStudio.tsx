@@ -4,9 +4,10 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, ArrowUp, Check, CheckCircle2, ChevronRight, Columns2, CircleStop, Dices, Download, Eye, EyeOff, History, ImagePlus, Info, LockKeyhole, MoreHorizontal, RefreshCw, Search, Share, SlidersHorizontal, Square, Star, Trash2, Wand2, X } from 'lucide-react';
 import { cn, aspectIconStyle } from './format';
+import { PromptClear } from './PromptClear';
 import { familyLabel, setupNote, workflowSections } from './components';
 import { downloadUrl } from './GalleryTile';
-import { canUpscaleItem, shortLeft, upscaledWithRun, upscaleLeftLine, upscaleTooltip, useUpscaleClock } from './useUpscale';
+import { canUpscaleItem, shortLeft, upscaledWithRun, upscaleEfforts, upscaleEngineOf, upscaleEngines, upscaleLeftLine, upscaleTooltip, useUpscaleClock } from './useUpscale';
 import { UpscaleArrow } from './UpscaleArrow';
 import { ReferenceSlots } from './ReferenceMediaPicker';
 import { promptOptional, promptPlaceholder } from './promptFromImage';
@@ -311,31 +312,41 @@ export function ItemActionSheet({ item, onClose, actions, onSelect }: { item: Ga
   );
 }
 
-/** The viewer's bottom bar on a phone: five big labelled actions and Info. */
+/** The viewer's bottom bar on a phone: four big labelled actions, More for the rest, and Info. */
 export function PhoneViewerBar({ item, actions, showDetails, onToggleDetails, compareOpen, onToggleCompare }: { item: GalleryItem; actions: PhoneItemActions; showDetails: boolean; onToggleDetails: () => void; compareOpen: boolean; onToggleCompare: () => void }) {
   React.useEffect(() => { prefetchShare(item); }, [item]);
+  const [more, setMore] = React.useState(false);
   const done = item.status === 'done' && Boolean(item.url);
+  const run = (action: () => void) => { setMore(false); action(); };
   return (
-    <nav className="viewer-phone-bar" aria-label="Image actions">
-      {done ? <button type="button" onClick={() => shareItem(item, actions.showToast)}>{canShareFiles ? <Share size={21} /> : <Download size={21} />}<span>{canShareFiles ? 'Share' : 'Save'}</span></button> : null}
-      {actions.smartUpscale && canUpscaleItem(item) ? <UpscaleBarButton item={item} actions={actions} /> : null}
-      {item.upscale?.url && !upscaledWithRun(item) ? <button type="button" className={cn(compareOpen && 'is-on')} aria-pressed={compareOpen} onClick={() => { haptic('tap'); onToggleCompare(); }}><Columns2 size={21} /><span>Compare</span><HapticTarget /></button> : null}
-      {item.prompt ? <button type="button" onClick={() => actions.reuse(item)}><Wand2 size={21} /><span>Reuse</span></button> : null}
-      {canStar(item) ? (
-        <button type="button" className={cn(item.favorite && 'is-starred')} aria-pressed={Boolean(item.favorite)} onClick={() => { haptic('tap'); actions.star(item); }}>
-          <Star size={21} fill={item.favorite ? 'currentColor' : 'none'} /><span>{item.favorite ? 'Starred' : 'Star'}</span><HapticTarget />
-        </button>
-      ) : null}
-      {done && !item.library ? (
-        item.privateVault
-          ? <button type="button" onClick={() => actions.unhide(item)}><Eye size={21} /><span>Unhide</span></button>
-          : <button type="button" onClick={() => actions.hide(item)}><EyeOff size={21} /><span>Hide</span></button>
-      ) : null}
-      <ExtensionViewerActions item={item} phone />
-      <button type="button" className="is-danger" onClick={() => { haptic('warning'); actions.remove(item); }}><Trash2 size={21} /><span>Delete</span><HapticTarget /></button>
-      {/* Info sits in the top corner, opposite Close, so the bar keeps room for actions. */}
-      <button type="button" className={cn('viewer-phone-info', showDetails && 'is-on')} aria-pressed={showDetails} aria-label="Details" onClick={onToggleDetails}><Info size={20} /></button>
-    </nav>
+    <>
+      <nav className="viewer-phone-bar" aria-label="Image actions">
+        {done ? <button type="button" onClick={() => shareItem(item, actions.showToast)}>{canShareFiles ? <Share size={21} /> : <Download size={21} />}<span>{canShareFiles ? 'Share' : 'Save'}</span></button> : null}
+        {actions.smartUpscale && canUpscaleItem(item) ? <UpscaleBarButton item={item} actions={actions} /> : null}
+        {item.prompt ? <button type="button" onClick={() => actions.reuse(item)}><Wand2 size={21} /><span>Reuse</span></button> : null}
+        {canStar(item) ? (
+          <button type="button" className={cn(item.favorite && 'is-starred')} aria-pressed={Boolean(item.favorite)} onClick={() => { haptic('tap'); actions.star(item); }}>
+            <Star size={21} fill={item.favorite ? 'currentColor' : 'none'} /><span>{item.favorite ? 'Starred' : 'Star'}</span><HapticTarget />
+          </button>
+        ) : null}
+        <button type="button" aria-haspopup="dialog" aria-expanded={more} onClick={() => { haptic('tap'); setMore(true); }}><MoreHorizontal size={21} /><span>More</span><HapticTarget /></button>
+        {/* Info sits in the top corner, opposite Close, so the bar keeps room for actions. */}
+        <button type="button" className={cn('viewer-phone-info', showDetails && 'is-on')} aria-pressed={showDetails} aria-label="Details" onClick={onToggleDetails}><Info size={20} /></button>
+      </nav>
+      <Sheet open={more} onClose={() => setMore(false)} title={item.prompt ? truncate(item.prompt, 60) : 'Image'}>
+        <div className="phone-group">
+          {item.upscale?.url && !upscaledWithRun(item) ? <button type="button" className={cn('phone-row', compareOpen && 'is-on')} onClick={() => run(onToggleCompare)}><Columns2 size={20} /><span>{compareOpen ? 'Hide the comparison' : 'Compare with the original'}</span></button> : null}
+          {done && actions.useAsReference && item.type === 'image' && !item.vaultLocked && !item.library ? <button type="button" className="phone-row" onClick={() => run(() => actions.useAsReference!(item))}><ImagePlus size={20} /><span>Use as reference</span></button> : null}
+          {done && !item.library ? (
+            item.privateVault
+              ? <button type="button" className="phone-row" onClick={() => run(() => actions.unhide(item))}><Eye size={20} /><span>Move to gallery</span></button>
+              : <button type="button" className="phone-row" onClick={() => run(() => actions.hide(item))}><EyeOff size={20} /><span>Move to Hidden</span></button>
+          ) : null}
+          <ExtensionViewerActions item={item} variant="rows" onDone={() => setMore(false)} />
+          <button type="button" className="phone-row is-danger" onClick={() => run(() => { haptic('warning'); actions.remove(item); })}><Trash2 size={20} /><span>Delete</span><HapticTarget /></button>
+        </div>
+      </Sheet>
+    </>
   );
 }
 
@@ -638,6 +649,7 @@ function CreateSheet({ view, open, onClose, canUseNegativePrompt, comfyOffline }
         />
         <div className="phone-compose-tools">
           <ExtensionPromptTools />
+          <PromptClear prompt={prompt} setPrompt={setPrompt} showToast={showToast} variant="chip" />
           {recentPrompts.length ? (
             <button type="button" className="phone-compose-recent" onClick={() => { haptic('tap'); setHistoryOpen(true); }}>
               <History size={15} /> Recent
@@ -954,6 +966,27 @@ function PhoneSavedSize({ saved, active, editing, pressHandlers, onPick, onRenam
 
 /* ------------------------------------------------------------ More */
 
+/** Smart upscale's engine and size, as Settings › Features sets them on a computer. */
+function UpscaleChoice({ prefs, setPrefs }: { prefs: Record<string, any>; setPrefs: (patch: Record<string, unknown>) => void }) {
+  const quality = upscaleEfforts.some((item) => item.value === prefs.upscaleQuality) ? prefs.upscaleQuality : 'balanced';
+  const engine = upscaleEngineOf(quality);
+  return (
+    <div className="phone-control phone-upscale-choice">
+      <div className="phone-seg" role="radiogroup" aria-label="Upscale engine">
+        {upscaleEngines.map((item) => (
+          <button key={item.value} type="button" role="radio" aria-checked={engine === item.value} className={cn(engine === item.value && 'active')} onClick={() => { if (engine !== item.value) { haptic('tap'); setPrefs({ upscaleQuality: item.first }); } }}>{item.value === 'kandinsky' ? 'Kandinsky' : item.label}</button>
+        ))}
+      </div>
+      <div className="phone-seg" role="radiogroup" aria-label={engine === 'kandinsky' ? 'Upscale factor' : 'Upscale effort'}>
+        {upscaleEfforts.filter((item) => item.engine === engine).map((item) => (
+          <button key={item.value} type="button" role="radio" aria-checked={quality === item.value} className={cn(quality === item.value && 'active')} onClick={() => { haptic('tap'); setPrefs({ upscaleQuality: item.value }); }}>{item.scale}</button>
+        ))}
+      </div>
+      <small>{upscaleEfforts.find((item) => item.value === quality)?.detail}</small>
+    </div>
+  );
+}
+
 function MoreSheet({ view, open, onClose, statusText }: { view: Record<string, any>; open: boolean; onClose: () => void; statusText: string }) {
   const { prefs, setPrefs, hidden, retryComfyStatus, comfyRetrying } = view;
   const toggle = (label: string, description: string, checked: boolean, onChange: (next: boolean) => void) => (
@@ -980,6 +1013,7 @@ function MoreSheet({ view, open, onClose, statusText }: { view: Record<string, a
       <h3 className="phone-section">Studio</h3>
       <div className="phone-group">
         {toggle('Smart upscale', 'Shows an upscale arrow on finished images', prefs.smartUpscale !== false, (next) => setPrefs({ smartUpscale: next }))}
+        {prefs.smartUpscale !== false ? <UpscaleChoice prefs={prefs} setPrefs={setPrefs} /> : null}
         {toggle('Show failed generations', 'Keeps them in the gallery so you can see why', prefs.showFailedItems !== false, (next) => setPrefs({ showFailedItems: next }))}
         {toggle('Ask before deleting', 'Also asks before stopping generations', prefs.confirmActions !== false, (next) => setPrefs({ confirmActions: next }))}
       </div>

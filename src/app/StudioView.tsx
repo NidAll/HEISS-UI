@@ -1,10 +1,11 @@
 import React from 'react';
 import { useNeighborPrefetch } from './useNeighborPrefetch';
 import { GridAutoplayButton } from './GridAutoplayButton';
-import { ArrowLeft, ChevronDown, CircleStop, Columns2, ChevronLeft, ChevronRight, ChevronUp, Download, Eye, EyeOff, GalleryHorizontalEnd, ImagePlus, Lock, LockKeyhole, Maximize2, Minimize2, PanelLeft, Plug, RefreshCw, RotateCcw, Settings, SlidersHorizontal, Smartphone, Square, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, ChevronDown, CircleStop, Columns2, ChevronLeft, ChevronRight, ChevronUp, Download, Eye, EyeOff, GalleryHorizontalEnd, ImagePlus, Lock, LockKeyhole, Maximize2, MoreHorizontal, Minimize2, PanelLeft, Plug, RefreshCw, RotateCcw, Settings, SlidersHorizontal, Smartphone, Square, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { cn, nearTextLimit, settingsText, type GenerationDetailSection } from './format';
 import { GallerySkeleton, Media, Skeleton, Tip } from './components';
+import { PromptClear } from './PromptClear';
 import { PromptIdeas } from './PromptIdeas';
 import { featureOn } from './featureSwitches';
 import { ManualCopy } from './ManualCopy';
@@ -656,7 +657,10 @@ export function StudioView({ view }: { view: Record<string, any> }) {
             {sidebarControls}
           </aside>
           <section className="zen-prompt">
-            <textarea ref={zenPromptRef} aria-label={hiddenSpace ? "Prompt (Hidden)" : "Prompt"} value={prompt} placeholder={promptPlaceholder({ painting: Boolean(referenceInpaint?.mask), hidden: Boolean(hiddenSpace), optional: promptOptional(currentProfile) })} onKeyDown={promptKeyDown} onChange={(event) => setPrompt(clampText(event.target.value, promptLimit))} />
+            <div className={cn("prompt-field", String(prompt || "").trim() && "has-clear")}>
+              <textarea ref={zenPromptRef} aria-label={hiddenSpace ? "Prompt (Hidden)" : "Prompt"} value={prompt} placeholder={promptPlaceholder({ painting: Boolean(referenceInpaint?.mask), hidden: Boolean(hiddenSpace), optional: promptOptional(currentProfile) })} onKeyDown={promptKeyDown} onChange={(event) => setPrompt(clampText(event.target.value, promptLimit))} />
+              <PromptClear prompt={prompt} setPrompt={setPrompt} showToast={showToast} field={zenPromptRef} />
+            </div>
             {nearTextLimit(prompt, promptLimit) ? <span className={cn("prompt-count", promptRemaining === 0 && "limit")}>{characterMeta(prompt, promptLimit)}</span> : null}
             <div data-open-surface className={cn("negative-drawer", showNegativePrompt && canUseNegativePrompt && "open", !canUseNegativePrompt && "is-unavailable")}>
               <label className="negative-drawer-label">Negative prompt</label>
@@ -786,7 +790,10 @@ export function StudioView({ view }: { view: Record<string, any> }) {
             {sidebarControls}
           </aside>
           <section className="zen-prompt">
-            <textarea ref={zenPromptRef} aria-label={hiddenSpace ? "Prompt (Hidden)" : "Prompt"} value={prompt} placeholder={promptPlaceholder({ painting: Boolean(referenceInpaint?.mask), hidden: Boolean(hiddenSpace), optional: promptOptional(currentProfile) })} onKeyDown={promptKeyDown} onChange={(event) => setPrompt(clampText(event.target.value, promptLimit))} />
+            <div className={cn("prompt-field", String(prompt || "").trim() && "has-clear")}>
+              <textarea ref={zenPromptRef} aria-label={hiddenSpace ? "Prompt (Hidden)" : "Prompt"} value={prompt} placeholder={promptPlaceholder({ painting: Boolean(referenceInpaint?.mask), hidden: Boolean(hiddenSpace), optional: promptOptional(currentProfile) })} onKeyDown={promptKeyDown} onChange={(event) => setPrompt(clampText(event.target.value, promptLimit))} />
+              <PromptClear prompt={prompt} setPrompt={setPrompt} showToast={showToast} field={zenPromptRef} />
+            </div>
             {nearTextLimit(prompt, promptLimit) ? <span className={cn("prompt-count", promptRemaining === 0 && "limit")}>{characterMeta(prompt, promptLimit)}</span> : null}
             <div data-open-surface className={cn("negative-drawer", showNegativePrompt && canUseNegativePrompt && "open", !canUseNegativePrompt && "is-unavailable")}>
               <label className="negative-drawer-label">Negative prompt</label>
@@ -1041,11 +1048,14 @@ export function StudioView({ view }: { view: Record<string, any> }) {
                   </>
                 ) : (
                 <div data-open-trigger className={cn("viewer-dock", showDetails && "with-side")}>
-                  <Tip content="Zoom out (-)"><button className="icon-button is-zoom-control" aria-label="Zoom out" onClick={() => zoomViewer(viewerZoom - 0.25)} disabled={viewerZoom <= 0.5}><ZoomOut size={15} /></button></Tip>
-                  <Tip content="Reset zoom (0)"><button className="text-button viewer-zoom is-zoom-control" aria-label={`Reset zoom, now ${Math.round(viewerZoom * 100)}%`} onClick={resetViewer}>{viewerZoom > 1 ? <RotateCcw size={13} /> : null} {Math.round(viewerZoom * 100)}%</button></Tip>
-                  <Tip content="Zoom in (+)"><button className="icon-button is-zoom-control" aria-label="Zoom in" onClick={() => zoomViewer(viewerZoom + 0.25)} disabled={viewerZoom >= 6}><ZoomIn size={15} /></button></Tip>
-                  <span className="viewer-divider is-zoom-control" />
-                  <Tip content={active.url ? active.type === "image" ? "Copy image" : "Copy output link" : "Copy generation details"}><button className="icon-button" aria-label={active.url ? active.type === "image" ? "Copy image" : "Copy output link" : "Copy generation details"} onClick={() => viewerCopy.copyWith(() => copyItemToClipboard(active), "item")}><CopyIcon copied={viewerCopy.copied === "item"} size={15} /></button></Tip>
+                  {/* The dock keeps what you reach for on every picture; the rest is under More. Zoom stays on the wheel and +, − and 0. */}
+                  {viewerZoom !== 1 ? <Tip content="Reset zoom (0)"><button className="text-button viewer-zoom is-zoom-control" aria-label={`Reset zoom, now ${Math.round(viewerZoom * 100)}%`} onClick={resetViewer}><RotateCcw size={13} /> {Math.round(viewerZoom * 100)}%</button></Tip> : null}
+                  {prefs.smartUpscale !== false && canUpscaleItem(active) ? (
+                    <span className="upscale-notice-anchor">
+                    {upscaleNotices?.get(active.id) ? <UpscaleNoticePopover notice={upscaleNotices.get(active.id)} placement="viewer" onDismiss={() => dismissUpscaleNotice(active.id)} /> : null}
+                    <ViewerUpscaleButton item={active} busy={Boolean(upscaleBusyIds?.has(active.id))} onCancel={cancelUpscale} onActivate={activateUpscale} />
+                    </span>
+                  ) : null}
                   {canStar(active) ? (
                     <Tip content={active.favorite ? "Unstar (F)" : "Star (F)"}>
                       <button className={cn("icon-button viewer-star", active.favorite && "is-on")} aria-label={active.favorite ? "Unstar" : "Star"} aria-pressed={Boolean(active.favorite)} onClick={() => toggleFavorite([active], !active.favorite)}>
@@ -1053,33 +1063,24 @@ export function StudioView({ view }: { view: Record<string, any> }) {
                       </button>
                     </Tip>
                   ) : null}
-                  {canUseStartImage && active.status === "done" && active.type === "image" && active.url && !active.vaultLocked && !active.library ? <Tip content="Use as reference image"><button className="icon-button" aria-label="Use as reference image" onClick={() => useOutputAsStartImage(active)}><ImagePlus size={15} /></button></Tip> : null}
-                  {prefs.smartUpscale !== false && canUpscaleItem(active) ? (
-                    <span className="upscale-notice-anchor">
-                    {upscaleNotices?.get(active.id) ? <UpscaleNoticePopover notice={upscaleNotices.get(active.id)} placement="viewer" onDismiss={() => dismissUpscaleNotice(active.id)} /> : null}
-                    <ViewerUpscaleButton item={active} busy={Boolean(upscaleBusyIds?.has(active.id))} onCancel={cancelUpscale} onActivate={activateUpscale} />
-                    </span>
-                  ) : null}
-                  {active.upscale?.url && !upscaledWithRun(active) ? (
-                    <Tip content={compareOpen ? "Hide the comparison" : "Compare with the original"}>
-                      <button
-                        className={cn("icon-button", compareOpen && "active")}
-                        aria-label="Compare with the original"
-                        aria-pressed={compareOpen}
-                        onClick={() => { setCompareOpen((value) => !value); if (!compareOpen) resetViewer(); }}
-                      >
-                        <Columns2 size={15} />
-                      </button>
-                    </Tip>
-                  ) : null}
-                  {active.status === "done" && active.url && !active.library ? (
-                    active.privateVault
-                      ? <Tip content="Move to gallery"><button className="icon-button" aria-label="Move to gallery" onClick={() => unhideItems([active])}><Eye size={15} /></button></Tip>
-                      : <Tip content="Move to Hidden"><button className="icon-button" aria-label="Move to Hidden" onClick={() => hideItems([active])}><EyeOff size={15} /></button></Tip>
-                  ) : null}
                   {active.url ? <Tip content={active.upscaleActive && !upscaledWithRun(active) ? "Download the upscale" : "Download"}><a className="icon-button" aria-label={active.upscaleActive && !upscaledWithRun(active) ? "Download the upscale" : "Download"} href={downloadUrl(active)} download><Download size={15} /></a></Tip> : null}
-                  <ExtensionViewerActions item={active} />
-                  <Tip content="Delete (Del)"><button className="icon-button danger-tone" aria-label={active.privateVault ? "Delete from Hidden" : "Delete from gallery"} onClick={() => deleteItem(active)}><Trash2 size={15} /></button></Tip>
+                  <ViewerMoreMenu>
+                    {(done) => (
+                      <>
+                        <button type="button" role="menuitem" className="viewer-more-item" onClick={() => { done(); viewerCopy.copyWith(() => copyItemToClipboard(active), "item"); }}><CopyIcon copied={viewerCopy.copied === "item"} size={15} /><span>{active.url ? active.type === "image" ? "Copy image" : "Copy output link" : "Copy generation details"}</span></button>
+                        {canUseStartImage && active.status === "done" && active.type === "image" && active.url && !active.vaultLocked && !active.library ? <button type="button" role="menuitem" className="viewer-more-item" onClick={() => { done(); useOutputAsStartImage(active); }}><ImagePlus size={15} /><span>Use as reference image</span></button> : null}
+                        {active.upscale?.url && !upscaledWithRun(active) ? <button type="button" role="menuitemcheckbox" aria-checked={Boolean(compareOpen)} className="viewer-more-item" onClick={() => { done(); setCompareOpen((value) => !value); if (!compareOpen) resetViewer(); }}><Columns2 size={15} /><span>{compareOpen ? "Hide the comparison" : "Compare with the original"}</span></button> : null}
+                        {active.status === "done" && active.url && !active.library ? (
+                          active.privateVault
+                            ? <button type="button" role="menuitem" className="viewer-more-item" onClick={() => { done(); unhideItems([active]); }}><Eye size={15} /><span>Move to gallery</span></button>
+                            : <button type="button" role="menuitem" className="viewer-more-item" onClick={() => { done(); hideItems([active]); }}><EyeOff size={15} /><span>Move to Hidden</span></button>
+                        ) : null}
+                        <ExtensionViewerActions item={active} variant="menu" onDone={done} />
+                        <hr />
+                        <button type="button" role="menuitem" className="viewer-more-item is-danger" onClick={() => { done(); deleteItem(active); }}><Trash2 size={15} /><span>{active.privateVault ? "Delete from Hidden" : "Delete"}</span><kbd>Del</kbd></button>
+                      </>
+                    )}
+                  </ViewerMoreMenu>
                   <span className="viewer-divider" />
                   <Tip content={showDetails ? "Hide details" : "Show details"}><button className={cn("icon-button", showDetails && "active")} aria-label="Toggle details" aria-pressed={showDetails} onClick={() => setShowDetails((value: boolean) => !value)}><SlidersHorizontal size={15} /></button></Tip>
                   <Tip content="Close (Esc)"><button className="icon-button viewer-dock-close" aria-label="Close" onClick={() => setActive(null)}><X size={16} /></button></Tip>
@@ -1103,6 +1104,29 @@ export function StudioView({ view }: { view: Record<string, any> }) {
     </TileLongPressContext.Provider>
     </HiddenActionsContext.Provider>
     </GenerationPreviewMode.Provider>
+  );
+}
+
+/**
+ * The viewer dock's More: the actions that are not needed on every picture, in a menu over the dock.
+ * Escape and a click elsewhere close it before they reach the viewer.
+ */
+function ViewerMoreMenu({ children }: { children: (done: () => void) => React.ReactNode }) {
+  const [open, setOpen] = React.useState(false);
+  const host = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => { if (!host.current?.contains(event.target as Node)) setOpen(false); };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); setOpen(false); } };
+    document.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key, true);
+    return () => { document.removeEventListener("pointerdown", away, true); window.removeEventListener("keydown", key, true); };
+  }, [open]);
+  return (
+    <span ref={host} className="viewer-more">
+      <Tip content="More"><button type="button" className={cn("icon-button", open && "active")} aria-label="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}><MoreHorizontal size={15} /></button></Tip>
+      {open ? <div className="viewer-more-menu" role="menu" aria-label="More actions">{children(() => setOpen(false))}</div> : null}
+    </span>
   );
 }
 
