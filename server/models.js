@@ -76,7 +76,9 @@ function customAspectSet(defaults, ratios = [], ranges = {}) {
     ["16:9", 16, 9],
     ["9:16", 9, 16],
     ["4:3", 4, 3],
-    ["3:4", 3, 4]
+    ["3:4", 3, 4],
+    ["3:2", 3, 2],
+    ["2:3", 2, 3]
   ], ranges);
   return ratios.map((item) => {
     if (Array.isArray(item)) return item;

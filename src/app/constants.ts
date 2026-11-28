@@ -45,7 +45,9 @@ export const fallbackAspectPresets: Record<Mode, AspectPreset[]> = {
     { label: "16:9", value: "1344x768", w: 1344, h: 768 },
     { label: "9:16", value: "768x1344", w: 768, h: 1344 },
     { label: "4:3", value: "1152x864", w: 1152, h: 864 },
-    { label: "3:4", value: "864x1152", w: 864, h: 1152 }
+    { label: "3:4", value: "864x1152", w: 864, h: 1152 },
+    { label: "3:2", value: "1216x832", w: 1216, h: 832 },
+    { label: "2:3", value: "832x1216", w: 832, h: 1216 }
   ],
   video: [
     { label: "16:9", value: "512x288", w: 512, h: 288 },
