@@ -16,6 +16,8 @@ import {
   type Fit, type Format, type Guide, type GuideMode, type Imported, type Kind, type LayoutState, type Rect, type Region, type Size
 } from './layoutModel.js';
 import type { Extension, ExtensionContext } from './extensions';
+import { fitRatio, presetRatio, sameRatio } from './sizing';
+import type { AspectPreset } from './types';
 
 /*
  * Layout (server/moss-layout.js): a builder for layout prompts, written in the
@@ -38,6 +40,12 @@ const STORE = 'heiss.layout.v1';
 const SIZES = 'heiss.layout.sizes.v1';
 const PREFS = 'heiss.layout.prefs.v1';
 const AI_SIDE = 896;
+/** The shapes a new reference snaps to, and the 1K area (1024 × 1024) Custom sizes it at. */
+const SHAPES: [number, number][] = [[1, 1], [3, 4], [4, 3], [2, 3], [3, 2], [16, 9], [9, 16]];
+const ONE_K = 1024 * 1024;
+/** How far apart two shapes may be and still count as one (a 1344 × 768 preset is 16:9 to 1.6%). */
+const SHAPE_SLACK = 0.025;
+const shapeGap = (a: number, b: number) => Math.abs(Math.log(a / b));
 const HANDLES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8];
 const TASK_TITLES: Record<string, string> = { image: 'Extracting the layout', text: 'Planning a layout', edit: 'Editing the layout', describe: 'Writing captions', snap: 'Fitting the box', ocr: 'Finding lettering' };
@@ -277,7 +285,7 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
   const [prefs, setPrefs] = React.useState(() => {
     const saved = readStore<Record<string, unknown>>(PREFS, {});
     const guides = (typeof saved.guides === 'string' ? saved.guides : saved.thirds === false ? 'off' : 'thirds') as GuideMode;
-    return { snap: true, opacity: 0.45, fit: 'cover' as Fit, labels: '', lettering: true, gutters: true, side: true, ...saved, guides };
+    return { snap: true, opacity: 0.45, fit: 'cover' as Fit, labels: '', lettering: true, gutters: true, side: true, matchShape: true, ...saved, guides };
   });
   const [reference, setReference] = React.useState<Reference | null>(sessionReference);
   const [notice, setNotice] = React.useState<Notice>(null);
@@ -310,6 +318,8 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
   const drag = React.useRef<Drag | null>(null);
   const pan = React.useRef<Pan | null>(null);
   const extractAfterPick = React.useRef(false);
+  /** An extract waiting for the canvas to take the reference's shape (the composer's size lands a render later). */
+  const extractWhenShaped = React.useRef<Size | null>(null);
   const [fitSize, setFitSize] = React.useState<Size>({ width: 0, height: 0 });
   const boardSize = { width: Math.round(fitSize.width * zoom), height: Math.round(fitSize.height * zoom) };
 
@@ -686,9 +696,53 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
     if (sessionReference?.url && sessionReference.url !== url) URL.revokeObjectURL(sessionReference.url);
     sessionReference = { url, name: file.name || 'Pasted image', width: probe.naturalWidth, height: probe.naturalHeight };
     setReference(sessionReference);
-    if (extractAfterPick.current) { extractAfterPick.current = false; extract(); return true; }
-    if (announce) say('The reference is under the boxes. It is never sent with the prompt.', assist ? { action: { label: 'Extract layout + prompt', run: () => extract() } } : {});
+    const extracting = extractAfterPick.current;
+    extractAfterPick.current = false;
+    // An empty board (or one about to be extracted) takes the image's shape; boxes already drawn would stretch, so that's offered instead.
+    const shaped = prefs.matchShape && (extracting || !latest.current.regions.length) ? matchShape(sessionReference) : null;
+    if (extracting) { if (shaped) extractWhenShaped.current = shaped; else extract(); return true; }
+    const offer = prefs.matchShape && !shaped && shapeFor(sessionReference);
+    if (announce) {
+      const action = offer ? { label: `Use its shape (${offer.label})`, run: () => { matchShape(sessionReference as Reference); setNotice(null); } }
+        : assist ? { label: 'Extract layout + prompt', run: () => extract() } : undefined;
+      say(`The reference is under the boxes. It is never sent with the prompt.${offer ? ' Its shape differs from the canvas.' : ''}`, action ? { action } : {});
+    }
     return true;
+  };
+  /**
+   * The composer size for an image: the nearest of SHAPES, as the model's preset of that shape
+   * (unless Custom is in use), else Custom at 1K. Null when the canvas already has that shape, or a
+   * framing reference in the composer holds the size.
+   */
+  const shapeFor = (image: Size): (Size & { preset?: string; label: string }) | null => {
+    const view = live.current.view, now = sizeRef.current;
+    if (view.aspectLocked || !(image.width > 0 && image.height > 0)) return null;
+    const ratio = image.width / image.height;
+    const [w, h] = SHAPES.reduce((best, shape) => (shapeGap(shape[0] / shape[1], ratio) < shapeGap(best[0] / best[1], ratio) ? shape : best));
+    const target = w / h, label = `${w}:${h}`;
+    if (shapeGap(now.width / now.height, target) < SHAPE_SLACK) return null;
+    const presets: AspectPreset[] = Array.isArray(view.aspectOptions) ? view.aspectOptions : [];
+    const preset = presets.filter((item) => shapeGap(presetRatio(item), target) < SHAPE_SLACK).sort((a, b) => shapeGap(presetRatio(a), target) - shapeGap(presetRatio(b), target))[0];
+    if (preset && !view.customSize && view.applyAspect) return { width: preset.w, height: preset.h, preset: preset.value, label };
+    if (view.setCustomDimensions && view.customLimits) return { ...fitRatio(target, ONE_K, view.customLimits.width, view.customLimits.height, 16), label };
+    if (preset && view.applyAspect) return { width: preset.w, height: preset.h, preset: preset.value, label };
+    return null;
+  };
+  /** Sets the composer to the image's shape, with a toast that can put the old size back. Returns the new size. */
+  const matchShape = (image: Size): Size | null => {
+    const next = shapeFor(image);
+    if (!next) return null;
+    const view = live.current.view, before = { ...sizeRef.current, custom: Boolean(view.customSize) };
+    if (next.preset) view.applyAspect(next.preset); else view.setCustomDimensions({ width: next.width, height: next.height });
+    const restore = () => {
+      const v = live.current.view;
+      const preset = (Array.isArray(v.aspectOptions) ? v.aspectOptions as AspectPreset[] : []).find((item) => item.w === before.width && item.h === before.height);
+      if (!before.custom && v.defaultAspectSize === `${before.width}x${before.height}`) v.applyAspect('default');
+      else if (!before.custom && preset) v.applyAspect(preset.value);
+      else v.setCustomDimensions({ width: before.width, height: before.height });
+    };
+    context.showToast(`Canvas set to ${next.label} (${next.width} × ${next.height}), the nearest shape to the image`, 'default', { action: { label: `Keep ${before.width} × ${before.height}`, onClick: restore } });
+    return next;
   };
   const clearReference = () => { if (sessionReference) URL.revokeObjectURL(sessionReference.url); sessionReference = null; setReference(null); };
 
@@ -911,6 +965,16 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
     if (!sessionReference) { extractAfterPick.current = true; referenceInput.current?.click(); return; }
     void runAi('image', { labels: prefs.labels, findText: prefs.lettering }, { fresh });
   };
+  const extractNow = React.useRef(extract);
+  extractNow.current = extract;
+  // The waiting extract runs once the canvas has the reference's shape, or after a moment if the size settled elsewhere.
+  React.useEffect(() => {
+    const want = extractWhenShaped.current;
+    if (!want) return;
+    if (sameRatio(size, want)) { extractWhenShaped.current = null; extractNow.current(); return; }
+    const timer = setTimeout(() => { if (extractWhenShaped.current) { extractWhenShaped.current = null; extractNow.current(); } }, 600);
+    return () => clearTimeout(timer);
+  }, [size.width, size.height, reference]);
   const plan = (fresh = false) => {
     if (!request.trim()) { say('Write what the picture should show first.', { tone: 'warning' }); requestBox.current?.focus(); return; }
     void runAi('text', { request }, { fresh });
@@ -1361,6 +1425,7 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
                   </div>
                   <Segmented label="How the reference covers the board" value={prefs.fit} options={FITS} onChange={(fit) => updatePrefs({ fit })} />
                   <label className="layout-range">Opacity<input type="range" min={0.05} max={1} step={0.05} value={prefs.opacity} aria-label="Reference opacity" onChange={(event) => updatePrefs({ opacity: Number(event.target.value) })} /></label>
+                  {(() => { const shape = shapeFor(reference); return shape ? <button type="button" className="btn is-small" onClick={() => { matchShape(reference); }}><Maximize size={13} /> Use its shape ({shape.label})</button> : null; })()}
                 </>
               ) : (
                 <p className="layout-pop-head"><strong>A picture to trace over</strong><span>It sits under the boxes and is never sent with the prompt.{assist ? ' The AI tab can read its layout.' : ''}</span></p>
@@ -1371,6 +1436,7 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
                 {assist ? <button type="button" className="btn is-small" onClick={() => { setPop(null); setTab('ai'); extract(); }}><Sparkles size={13} /> Extract layout</button> : null}
               </div>
               {spotPaste ? <PasteSpot label="Hold here, then tap Paste" onImage={(file) => { setPop(null); void handleFiles([file]); }} onMiss={missedPaste} /> : null}
+              <label className="layout-check"><input type="checkbox" checked={prefs.matchShape} onChange={(event) => updatePrefs({ matchShape: event.target.checked })} /> Canvas takes a new image’s shape</label>
               {!touch ? <p className="layout-muted">Or press Ctrl+V, or drop an image on the board.</p> : null}
             </div>
           ) : null}
