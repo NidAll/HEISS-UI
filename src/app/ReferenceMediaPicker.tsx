@@ -790,8 +790,10 @@ export function ReferenceSlots({ inputs, inpaint = null, role = null, selected, 
       live.current.upload(file, into);
     };
     // A picture pasted while nothing that takes text has focus (the gallery, the viewer)
-    // lands in the same slot as one pasted into the prompt bar.
+    // lands in the same slot as one pasted into the prompt bar. A paste a panel already
+    // took (Layout's board makes it the reference) is left alone.
     const pasteAnywhere = (event: ClipboardEvent) => {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target && (host.contains(target) || target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"))) return;
       paste(event);

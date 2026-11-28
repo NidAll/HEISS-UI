@@ -1,8 +1,8 @@
 import React from 'react';
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp,
-  ChevronsDown, ChevronsUp, ClipboardPaste, Copy, CopyPlus, Download, FileUp, Grid3x3, GripVertical, ImagePlus, LayoutDashboard, LayoutGrid, Lock, LockOpen,
-  Magnet, Maximize, Redo2, ScanText, Sparkles, Square, Trash2, Undo2, X, ZoomIn, ZoomOut
+  ChevronsDown, ChevronsUp, ClipboardPaste, Copy, CopyPlus, Download, FileUp, GripVertical, ImagePlus, LayoutDashboard, LayoutGrid, Lock, LockOpen,
+  Maximize, MoreHorizontal, PanelRightClose, PanelRightOpen, Redo2, ScanText, Sparkles, Square, Trash2, Undo2, X, ZoomIn, ZoomOut
 } from 'lucide-react';
 import { cn } from './format';
 import { Tip } from './components';
@@ -63,7 +63,7 @@ type Models = { writer: boolean; detector: boolean } | null;
 type AiOptions = { fresh?: boolean; targets?: string[]; rewrite?: boolean };
 type Drag = { id: string; mode: string; start: Rect; origin: { x: number; y: number }; before: string; moved: boolean; through: string | null };
 type Pan = { x: number; y: number; left: number; top: number };
-type Pop = { kind: 'place' | 'guides' | 'import' | 'menu'; x: number; y: number; target?: string | null; at?: { x: number; y: number } } | null;
+type Pop = { kind: 'place' | 'guides' | 'import' | 'menu' | 'image' | 'more' | 'start'; x: number; y: number; above?: number; target?: string | null; at?: { x: number; y: number } } | null;
 
 const readStore = <T,>(key: string, fallback: T): T => { try { return (JSON.parse(localStorage.getItem(key) || 'null') as T) ?? fallback; } catch { return fallback; } };
 const writeStore = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a per-device convenience */ } };
@@ -121,6 +121,40 @@ async function readLayout(original: string, size: Size, format: Format): Promise
   else if (imported.width && (imported.width !== size.width || imported.height !== size.height)) note = `This layout was made for ${imported.width} × ${imported.height}; its boxes now fit ${size.width} × ${size.height}.`;
   else note = firstWarning(imported.warnings);
   return { state: adaptState(state, format), note, from };
+}
+
+/**
+ * Without HTTPS a button can't read the clipboard, and a phone has no Ctrl+V. This editable spot takes a
+ * long-press Paste (or a keyboard's clipboard picture, so it keeps the keyboard): the panel's paste handler
+ * takes the picture. Safari sometimes drops the picture into the spot instead of handing it over; one it can
+ * read (a blob or data URL) is used, anything else is cleared.
+ */
+function PasteSpot({ label, onImage, onMiss }: { label: string; onImage: (file: File) => void; onMiss: () => void }) {
+  const take = async (spot: HTMLElement) => {
+    const img = spot.querySelector('img');
+    const src = img?.getAttribute('src') || '';
+    spot.textContent = '';
+    if (!img) return;
+    if (!/^(blob:|data:image\/)/.test(src)) { onMiss(); return; }
+    try {
+      const blob = await (await fetch(src)).blob();
+      onImage(new File([blob], `Pasted image.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type || 'image/png' }));
+    } catch { onMiss(); }
+  };
+  return (
+    <div
+      className="layout-paste-spot"
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      spellCheck={false}
+      autoCorrect="off"
+      autoCapitalize="off"
+      aria-label={label}
+      data-placeholder={label}
+      onInput={(event) => { void take(event.currentTarget); }}
+    />
+  );
 }
 
 /** The reference lives for the page session (an object URL), so reopening the builder keeps it. */
@@ -209,7 +243,7 @@ function AiCard({ job, onStop }: { job: Job; onStop: () => void }) {
   React.useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 100); return () => clearInterval(timer); }, []);
   return (
     <div className="layout-ai-card" role="status">
-      <Sparkles size={16} className="layout-ai-spark" />
+      <span className="layout-ai-orb" aria-hidden="true"><i /><i /><Sparkles size={15} /></span>
       <div className="layout-ai-main">
         <strong>{TASK_TITLES[job.task] || 'Working'}</strong>
         <span>{job.steps.join(' · ') || 'Starting'} · {((now - job.started) / 1000).toFixed(1)} s</span>
@@ -243,7 +277,7 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
   const [prefs, setPrefs] = React.useState(() => {
     const saved = readStore<Record<string, unknown>>(PREFS, {});
     const guides = (typeof saved.guides === 'string' ? saved.guides : saved.thirds === false ? 'off' : 'thirds') as GuideMode;
-    return { snap: true, opacity: 0.45, fit: 'cover' as Fit, labels: '', lettering: true, gutters: true, ...saved, guides };
+    return { snap: true, opacity: 0.45, fit: 'cover' as Fit, labels: '', lettering: true, gutters: true, side: true, ...saved, guides };
   });
   const [reference, setReference] = React.useState<Reference | null>(sessionReference);
   const [notice, setNotice] = React.useState<Notice>(null);
@@ -417,15 +451,20 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
   const openPop = (kind: NonNullable<Pop>['kind'], anchor: HTMLElement | { x: number; y: number }, extra: Partial<NonNullable<Pop>> = {}) => {
     const host = panel.current?.getBoundingClientRect();
     if (!host) return;
-    const point = anchor instanceof HTMLElement ? (() => { const rect = anchor.getBoundingClientRect(); return { x: rect.left, y: rect.bottom + 6 }; })() : anchor;
-    setPop((old) => (old?.kind === kind && !extra.at && !('target' in extra) ? null : { kind, x: point.x - host.left, y: point.y - host.top, ...extra }));
+    const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : null;
+    const point = rect ? { x: rect.left, y: rect.bottom + 6 } : anchor as { x: number; y: number };
+    // `above` is where the popover ends if it has to flip over its button.
+    const above = rect ? rect.top - 6 - host.top : undefined;
+    setPop((old) => (old?.kind === kind && !extra.at && !('target' in extra) ? null : { kind, x: point.x - host.left, y: point.y - host.top, above, ...extra }));
   };
   React.useLayoutEffect(() => {
     // Keep an open popover inside the panel.
     const node = panel.current?.querySelector<HTMLElement>('.layout-pop');
     const host = panel.current;
     if (!node || !host || !pop) return;
-    const x = clamp(pop.x, 8, Math.max(8, host.clientWidth - node.offsetWidth - 8)), y = clamp(pop.y, 8, Math.max(8, host.clientHeight - node.offsetHeight - 8));
+    const room = host.clientHeight - node.offsetHeight - 8;
+    const flip = pop.y > room && pop.above !== undefined && pop.above - node.offsetHeight >= 8;
+    const x = clamp(pop.x, 8, Math.max(8, host.clientWidth - node.offsetWidth - 8)), y = flip ? pop.above! - node.offsetHeight : clamp(pop.y, 8, Math.max(8, room));
     if (Math.abs(x - pop.x) > 0.5 || Math.abs(y - pop.y) > 0.5) setPop({ ...pop, x, y });
   }, [pop]);
   React.useEffect(() => {
@@ -570,7 +609,6 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
     }
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest('.layout-starters')) return;
     const handle = target.dataset.handle || '';
     const element = target.closest<HTMLElement>('.layout-box');
     let item = element ? region(element.dataset.id || '') : null;
@@ -687,18 +725,25 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
     else say(`${image.name} is the reference now, and it carries a layout.`, { action: { label: 'Use its layout', run: () => { void importText(layout as string, image.name); } } });
   };
   const paste = (event: React.ClipboardEvent) => {
-    const image = clipboardFile(event.clipboardData);
-    if (image) { event.preventDefault(); setPop(null); void handleFiles([image]); return; }
     const target = event.target as HTMLElement;
+    const spot = target.closest<HTMLElement>('.layout-paste-spot');
+    const image = clipboardFile(event.clipboardData);
+    if (image) { event.preventDefault(); spot?.blur(); setPop(null); void handleFiles([image]); return; }
     if (target.closest('input, textarea') && !target.closest('.layout-pad')) return;
     const text = event.clipboardData.getData('text/plain');
-    if (text && findLayout(text)) { event.preventDefault(); setPop(null); setPad(''); void importText(text, 'the clipboard'); }
+    if (text && findLayout(text)) { event.preventDefault(); setPop(null); setPad(''); void importText(text, 'the clipboard'); return; }
+    if (spot) { event.preventDefault(); say('There is no picture on the clipboard. Copy the image, then paste here again.', { tone: 'warning' }); }
   };
   /** One-tap clipboard reads need a secure page (HTTPS or localhost); elsewhere the paste pad or Ctrl+V does it. */
   const canRead = typeof window !== 'undefined' && window.isSecureContext && Boolean(navigator.clipboard?.read);
+  /** Touch screens have no Ctrl+V; without the clipboard API they get a spot to long-press and Paste into. */
+  const touch = Boolean(context.phone) || (typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches));
+  const spotPaste = !canRead && touch;
+  const missedPaste = () => say('Safari kept that picture to itself. Save it to Photos and use Choose an image, or open Studio over HTTPS for one-tap Paste.', { tone: 'warning' });
   const pasteImage = async () => {
-    if (!canRead) { say('This page can’t read the clipboard. Press Ctrl+V on the board, or paste into the pad in Import.', { tone: 'warning' }); return; }
+    if (!canRead) { say(touch ? 'This page can’t read the clipboard. Hold the paste box and tap Paste, or choose the image.' : 'This page can’t read the clipboard. Press Ctrl+V on the board, or paste into the pad in Import.', { tone: 'warning' }); return; }
     try {
+      setPop(null);
       for (const item of await navigator.clipboard.read()) {
         const type = item.types.find((name) => name.startsWith('image/'));
         if (type) { const blob = await item.getType(type); await handleFiles([new File([blob], `Pasted image.${type.split('/')[1]?.replace('jpeg', 'jpg') || 'png'}`, { type })]); return; }
@@ -791,8 +836,10 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
     const took = result.cached ? 'instantly (the same request as before)' : `in ${result.seconds} s`;
     const finish = (next: LayoutState, text: string, fresh: string[] = []) => {
       set(next);
-      setBorn(new Set(fresh));
-      setTimeout(() => setBorn(new Set()), 900);
+      // Back to front, so the boxes land in the order they stack.
+      const order = next.regions.map((item) => item.id).reverse();
+      setBorn(new Set(order.filter((id) => fresh.includes(id))));
+      setTimeout(() => setBorn(new Set()), 800 + Math.min(fresh.length, 14) * 70);
       if (selected && !next.regions.some((item) => item.id === selected)) setSelected(null);
       say(text, { action: { label: 'Undo', run: undo } });
     };
@@ -944,6 +991,24 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
     : <span className="layout-muted">{ming ? 'Write a style, or draw a box on the board.' : 'Write a summary, or draw a box on the board.'}</span>;
 
   const boxes = regions.slice().reverse().map((item, index) => ({ item, number: index + 1 })).reverse();
+  // A caption that would print over the caption of a box in front waits for hover or selection
+  // (its number tab moves to the other corner).
+  const quiet = React.useMemo(() => {
+    const capW = 150 / Math.max(1, boardSize.width), capH = 64 / Math.max(1, boardSize.height);
+    const out = new Set<string>();
+    regions.forEach((item, index) => {
+      const corner = { x: item.x, y: item.y, w: Math.min(item.w, capW), h: Math.min(item.h, capH) };
+      const area = corner.w * corner.h;
+      if (area > 0 && regions.slice(0, index).some((front) => {
+        const fw = Math.min(front.w, capW), fh = Math.min(front.h, capH);
+        const w = Math.min(corner.x + corner.w, front.x + fw) - Math.max(corner.x, front.x);
+        const h = Math.min(corner.y + corner.h, front.y + fh) - Math.max(corner.y, front.y);
+        return w > 0 && h > 0 && (w * h) / area > 0.25;
+      })) out.add(item.id);
+    });
+    return out;
+  }, [regions, boardSize.width, boardSize.height]);
+  const bornOrder = [...born];
   const lines = guideLines(prefs.guides);
   const refStyle: React.CSSProperties = reference && prefs.fit === 'actual'
     ? (() => { const w = (100 * reference.width) / size.width, h = (100 * reference.height) / size.height; return { objectFit: 'fill', width: `${w}%`, height: `${h}%`, left: `${(100 - w) / 2}%`, top: `${(100 - h) / 2}%`, opacity: prefs.opacity }; })()
@@ -978,31 +1043,32 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
     >
       <div className="layout-tools">
         <Segmented label="Kind of box to draw" value={tool} options={kinds} onChange={setTool} />
-        <Tip content="Add a box in the middle"><button type="button" className="icon-button" aria-label="Add a box" onClick={() => addBox()}><CopyPlus size={15} /></button></Tip>
-        <Tip content="Place a box or split the canvas (P)"><button type="button" data-pop="place" className={cn('icon-button', pop?.kind === 'place' && 'active')} aria-label="Place and split" aria-expanded={pop?.kind === 'place'} onClick={(event) => openPop('place', event.currentTarget)}><LayoutGrid size={15} /></button></Tip>
-        <span className="layout-tools-gap" />
-        <Tip content="A picture to trace over (never sent)"><button type="button" className="btn layout-tool-text" aria-label="Reference image" onClick={() => referenceInput.current?.click()}><ImagePlus size={14} /><span>Reference</span></button></Tip>
-        <Tip content="Import a MOSS, Ming or Ideogram layout (I)"><button type="button" data-pop="import" className="btn layout-tool-text" aria-label="Import a layout" aria-expanded={pop?.kind === 'import'} onClick={(event) => openPop('import', event.currentTarget)}><FileUp size={14} /><span>Import</span></button></Tip>
-        <Tip content="Guides"><button type="button" data-pop="guides" className={cn('icon-button', prefs.guides !== 'off' && 'active')} aria-label="Guides" aria-expanded={pop?.kind === 'guides'} onClick={(event) => openPop('guides', event.currentTarget)}><Grid3x3 size={15} /></button></Tip>
-        <Tip content={prefs.snap ? 'Snapping on (hold Alt to skip)' : 'Snapping off'}><button type="button" className={cn('icon-button', prefs.snap && 'active')} aria-pressed={prefs.snap} aria-label="Snap to edges" onClick={() => updatePrefs({ snap: !prefs.snap })}><Magnet size={15} /></button></Tip>
-        <span className="layout-zoom" role="group" aria-label="Zoom">
-          <Tip content="Zoom out (−)"><button type="button" className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => zoomStep(-1)}><ZoomOut size={15} /></button></Tip>
-          <Tip content="Fit the board (0)"><button type="button" className="layout-zoom-value" aria-label="Fit the board" onClick={() => setZoom(1)}>{zoom === 1 ? <Maximize size={13} /> : `${Math.round(zoom * 100)}%`}</button></Tip>
-          <Tip content="Zoom in (+, Ctrl+wheel)"><button type="button" className="icon-button" aria-label="Zoom in" disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomStep(1)}><ZoomIn size={15} /></button></Tip>
-        </span>
-        <Tip content="Undo (Ctrl+Z)"><button type="button" className="icon-button" aria-label="Undo" disabled={!history.current.past.length} onClick={undo}><Undo2 size={15} /></button></Tip>
-        <Tip content="Redo (Ctrl+Y)"><button type="button" className="icon-button" aria-label="Redo" disabled={!history.current.future.length} onClick={redo}><Redo2 size={15} /></button></Tip>
-        <Tip content="Clear the layout"><button type="button" className="icon-button" aria-label="Clear the layout" disabled={!regions.length && !state.caption && !state.style} onClick={() => { set({ ...emptyState(), regions: regions.filter((item) => item.locked) }); setSelected(null); say('Cleared. Undo brings it back; locked boxes stay.', { action: { label: 'Undo', run: undo } }); }}><Trash2 size={15} /></button></Tip>
-        <input ref={referenceInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (!file) { extractAfterPick.current = false; return; } void placeReference(file).then((placed) => { if (placed && assist) setTab('ai'); }); }} />
+        {context.phone ? null : <Tip content="Add a box in the middle"><button type="button" className="icon-button" aria-label="Add a box" onClick={() => addBox()}><CopyPlus size={15} /></button></Tip>}
+        {context.phone ? null : <Tip content="Place a box or split the canvas (P)"><button type="button" data-pop="place" className={cn('icon-button', pop?.kind === 'place' && 'active')} aria-label="Place and split" aria-expanded={pop?.kind === 'place'} onClick={(event) => openPop('place', event.currentTarget)}><LayoutGrid size={15} /></button></Tip>}
+        {context.phone ? null : <span className="layout-tools-gap" />}
+        {context.phone ? null : <Tip content={reference ? 'The picture under the boxes' : 'Add a picture to trace over (never sent)'}><button type="button" data-pop="image" className={cn('btn layout-tool-text', (reference || pop?.kind === 'image') && 'is-on')} aria-label="Reference image" aria-expanded={pop?.kind === 'image'} onClick={(event) => openPop('image', event.currentTarget)}><ImagePlus size={14} /><span>{reference ? 'Image' : 'Add image'}</span></button></Tip>}
+        {context.phone ? null : <Tip content="Undo (Ctrl+Z)"><button type="button" className="icon-button" aria-label="Undo" disabled={!history.current.past.length} onClick={undo}><Undo2 size={15} /></button></Tip>}
+        {context.phone ? null : <Tip content="Redo (Ctrl+Y)"><button type="button" className="icon-button" aria-label="Redo" disabled={!history.current.future.length} onClick={redo}><Redo2 size={15} /></button></Tip>}
+        {context.phone ? null : (
+          <span className="layout-zoom" role="group" aria-label="Zoom">
+            <Tip content="Zoom out (−)"><button type="button" className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => zoomStep(-1)}><ZoomOut size={15} /></button></Tip>
+            <Tip content="Fit the board (0)"><button type="button" className="layout-zoom-value" aria-label="Fit the board" onClick={() => setZoom(1)}>{zoom === 1 ? <Maximize size={13} /> : `${Math.round(zoom * 100)}%`}</button></Tip>
+            <Tip content="Zoom in (+, Ctrl+wheel)"><button type="button" className="icon-button" aria-label="Zoom in" disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomStep(1)}><ZoomIn size={15} /></button></Tip>
+          </span>
+        )}
+        {context.phone ? null : <Tip content="Import, guides, snapping, clear"><button type="button" data-pop="more" className={cn('icon-button', pop?.kind === 'more' && 'active')} aria-label="More board tools" aria-expanded={pop?.kind === 'more'} onClick={(event) => openPop('more', event.currentTarget)}><MoreHorizontal size={15} /></button></Tip>}
+        {context.phone ? null : <Tip content={prefs.side ? 'Hide the panel: the board takes the room' : 'Show the panel'}><button type="button" className={cn('icon-button', prefs.side && 'active')} aria-pressed={prefs.side} aria-label="Side panel" onClick={() => updatePrefs({ side: !prefs.side })}>{prefs.side ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}</button></Tip>}
+        <input ref={referenceInput} type="file" accept="image/*" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (!file) { extractAfterPick.current = false; return; } setPop(null); void handleFiles([file]); }} />
         <input ref={importInput} type="file" accept=".json,.txt,.bbox,application/json,text/plain,image/png" hidden onChange={(event) => { const files = [...(event.target.files || [])]; event.target.value = ''; void handleFiles(files, { importOnly: true }); }} />
       </div>
 
-      <div className="layout-main">
+      <div className={cn('layout-main', !context.phone && !prefs.side && 'is-board-only')}>
         <div className="layout-stage-wrap">
-          <div className={cn('layout-stage', zoom > 1 && 'is-zoomed', spaceHeld && 'is-panning')} ref={stage}>
+          {job ? <AiCard job={job} onStop={() => stopAi()} /> : null}
+          <div className={cn('layout-stage', zoom > 1 && 'is-zoomed', spaceHeld && 'is-panning')} ref={stage} style={context.phone ? { height: `min(64dvh, calc(var(--layout-phone-w, 92vw) * ${(size.height / size.width).toFixed(4)}))` } : undefined}>
             <div
               ref={board}
-              className="layout-board"
+              className={cn('layout-board', job && 'is-scanning', job && (job.task === 'describe' || job.task === 'snap') && 'is-soft')}
               style={{ width: boardSize.width, height: boardSize.height }}
               tabIndex={0}
               role="application"
@@ -1023,49 +1089,42 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
                 <div
                   key={item.id}
                   data-id={item.id}
-                  className={cn('layout-box', `is-${item.kind}`, item.id === selected && 'is-selected', item.locked && 'is-locked', issueBox?.id === item.id && 'is-issue', job?.thinking.includes(item.id) && 'is-thinking', born.has(item.id) && 'is-born')}
-                  style={{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.w * 100}%`, height: `${item.h * 100}%`, zIndex: regions.length - regions.indexOf(item) }}
+                  className={cn('layout-box', `is-${item.kind}`, item.id === selected && 'is-selected', item.locked && 'is-locked', issueBox?.id === item.id && 'is-issue', job?.thinking.includes(item.id) && 'is-thinking', born.has(item.id) && 'is-born', quiet.has(item.id) && 'is-quiet')}
+                  style={{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.w * 100}%`, height: `${item.h * 100}%`, zIndex: regions.length - regions.indexOf(item), animationDelay: born.has(item.id) ? `${Math.min(bornOrder.indexOf(item.id), 14) * 70}ms` : undefined }}
                 >
                   <span className="layout-box-tag">{pad2(number)}{item.locked ? <Lock size={9} /> : null}</span>
                   <span className="layout-box-text">{item.kind === 'text' ? item.text || item.description : item.description || item.tags.join(', ')}</span>
                   {item.id === selected && !item.locked ? HANDLES.map((handle) => <i key={handle} data-handle={handle} className={`layout-handle is-${handle}`} />) : null}
                 </div>
               ))}
+              {job ? <div className="layout-scan" aria-hidden="true"><i /></div> : null}
               {guides.map((guide) => <i key={`${guide.axis}${guide.at}`} className={`layout-guide is-${guide.axis}`} style={guide.axis === 'x' ? { left: `${guide.at * 100}%` } : { top: `${guide.at * 100}%` }} />)}
-              {loaded && !regions.length ? (
-                <div className="layout-starters">
-                  <p>Drag on the board to draw a box, or start from one of these.</p>
-                  <div className="layout-starts">
-                    {assist ? <button type="button" className="btn" onClick={() => extract()}><ScanText size={14} /> From an image</button> : null}
-                    {assist ? <button type="button" className="btn" onClick={askAi}><Sparkles size={14} /> Describe it to AI</button> : null}
-                    <button type="button" className="btn" data-pop="place" onClick={(event) => openPop('place', event.currentTarget)}><LayoutGrid size={14} /> Quick split</button>
-                  </div>
-                  <div>
-                    {STARTERS.map((starter) => (
-                      <button key={starter.id} type="button" className="layout-starter" onClick={() => { set(adaptState({ ...starterState(starter, latest.current.caption), style: latest.current.style, lighting: latest.current.lighting }, format)); say(`${starter.name} placed. Rewrite its captions and words for your picture.`, { action: { label: 'Undo', run: undo } }); }}>
-                        <strong>{starter.name}</strong><span>{starter.hint}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+              {loaded && !regions.length && !job ? <p className="layout-empty-hint" aria-hidden="true"><span>{size.width} × {size.height}</span>Drag to draw a box</p> : null}
             </div>
           </div>
           <div className="layout-board-row">
             {geometry ? <span className="layout-coords">Box {pad2(numberOf(current as Region))} · {Math.round(geometry.x)}, {Math.round(geometry.y)} · {Math.round(geometry.w)} × {Math.round(geometry.h)} px</span> : <span className="layout-coords">{size.width} × {size.height} px · writes {NAMES[format]}</span>}
-            {reference ? (
-              <div className="layout-reference-row">
-                <span className="layout-reference-name" title={`${reference.name} · ${reference.width} × ${reference.height}`}>{reference.name}</span>
-                <Segmented label="How the reference covers the board" value={prefs.fit} options={FITS} onChange={(fit) => updatePrefs({ fit })} />
-                <input type="range" min={0.05} max={1} step={0.05} value={prefs.opacity} aria-label="Reference opacity" onChange={(event) => updatePrefs({ opacity: Number(event.target.value) })} />
-                <Tip content="Use the picture on the clipboard"><button type="button" className="icon-button" aria-label="Paste a reference" onClick={() => { void pasteImage(); }}><ClipboardPaste size={14} /></button></Tip>
-                <Tip content="Remove the reference"><button type="button" className="icon-button" aria-label="Remove the reference" onClick={clearReference}><X size={14} /></button></Tip>
-              </div>
+            {context.phone ? (
+              <span className="layout-phone-tools">
+                <Tip content="Add a box in the middle"><button type="button" className="icon-button" aria-label="Add a box" onClick={() => addBox()}><CopyPlus size={15} /></button></Tip>
+                <Tip content={reference ? 'The picture under the boxes' : 'Add a picture to trace over (never sent)'}><button type="button" data-pop="image" className={cn('btn layout-tool-text', (reference || pop?.kind === 'image') && 'is-on')} aria-label="Reference image" aria-expanded={pop?.kind === 'image'} onClick={(event) => openPop('image', event.currentTarget)}><ImagePlus size={14} /><span>{reference ? 'Image' : 'Add image'}</span></button></Tip>
+                <Tip content="Undo (Ctrl+Z)"><button type="button" className="icon-button" aria-label="Undo" disabled={!history.current.past.length} onClick={undo}><Undo2 size={15} /></button></Tip>
+                <Tip content="Import, guides, snapping, clear"><button type="button" data-pop="more" className={cn('icon-button', pop?.kind === 'more' && 'active')} aria-label="More board tools" aria-expanded={pop?.kind === 'more'} onClick={(event) => openPop('more', event.currentTarget)}><MoreHorizontal size={15} /></button></Tip>
+              </span>
             ) : null}
+            {reference ? <button type="button" data-pop="image" className="layout-reference-chip" onClick={(event) => openPop('image', event.currentTarget)}><SafeImg src={reference.url} alt="" draggable={false} /><span>{reference.name}</span></button> : null}
           </div>
+          {loaded && !regions.length && !job ? (
+            <div className="layout-start-row" role="group" aria-label="Start the layout">
+              {assist ? <button type="button" className="btn is-small" onClick={() => extract()}><ScanText size={13} /> From an image</button> : null}
+              {assist ? <button type="button" className="btn is-small" onClick={askAi}><Sparkles size={13} /> Describe it to AI</button> : null}
+              <button type="button" className="btn is-small" data-pop="place" onClick={(event) => openPop('place', event.currentTarget)}><LayoutGrid size={13} /> Quick split</button>
+              <button type="button" className={cn('btn is-small', pop?.kind === 'start' && 'is-on')} data-pop="start" aria-expanded={pop?.kind === 'start'} onClick={(event) => openPop('start', event.currentTarget)}><LayoutDashboard size={13} /> Templates</button>
+            </div>
+          ) : null}
         </div>
 
-        <div className="layout-side">
+        {context.phone || prefs.side ? <div className="layout-side">
           <Segmented<Tab> label="Panel" value={tab} onChange={setTab} options={[{ value: 'summary', label: ming ? 'Style' : 'Summary' }, { value: 'boxes', label: regions.length ? `Boxes · ${regions.length}` : 'Boxes' }, ...(assist ? [{ value: 'ai' as Tab, label: 'AI' }] : []), { value: 'prompt', label: 'Prompt' }]} />
           <div className="layout-side-body">
             {tab === 'summary' && ming ? (
@@ -1134,26 +1193,29 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
                       <label htmlFor={fieldId('box-colours')}>Colours</label>
                       <Colours id={fieldId('box-colours')} label="Box colours" values={current.colors} onChange={(colors) => editRegion(current.id, { colors })} />
                     </div>
+                    <div className="layout-inspector-tools">
+                      <Tip content={current.locked ? 'Unlock (L)' : 'Lock: the assistant and drags leave it alone (L)'}><button type="button" className={cn('icon-button', current.locked && 'active')} aria-pressed={Boolean(current.locked)} aria-label="Lock the box" onClick={() => editRegion(current.id, { locked: !current.locked || undefined })}>{current.locked ? <Lock size={15} /> : <LockOpen size={15} />}</button></Tip>
+                      <Tip content="Duplicate (Ctrl+D)"><button type="button" className="icon-button" aria-label="Duplicate" onClick={() => duplicate(current.id)}><Copy size={15} /></button></Tip>
+                      <Tip content="Delete (Del)"><button type="button" className="icon-button" aria-label="Delete the box" disabled={current.locked} onClick={() => remove(current.id)}><Trash2 size={15} /></button></Tip>
+                      <button type="button" className="layout-link layout-done" onClick={() => setSelected(null)}>Done</button>
+                    </div>
                     {geometry ? (
-                      <div className="layout-field">
-                        <span className="layout-label">Position (px)</span>
+                      <details className="layout-more">
+                        <summary>Position and order</summary>
                         <div className="layout-geometry">
                           {(['x', 'y', 'w', 'h'] as const).map((key) => <PixelField key={key} label={key.toUpperCase()} value={geometry[key]} disabled={current.locked} onCommit={(value) => editRegion(current.id, pixelRect(current, { [key]: value }, size))} />)}
                         </div>
                         <div className="layout-aligns" role="group" aria-label="Align to the canvas">
                           {ALIGNS.map(({ where, label, icon: Icon }) => <Tip key={where} content={label}><button type="button" className="icon-button" aria-label={label} disabled={current.locked} onClick={() => editRegion(current.id, alignRect(current, where))}><Icon size={15} /></button></Tip>)}
                         </div>
-                      </div>
+                        <div className="layout-aligns" role="group" aria-label="Order">
+                          <Tip content="Bring to front (Shift+])"><button type="button" className="icon-button" aria-label="Bring to front" disabled={regions[0]?.id === current.id} onClick={() => restack(current.id, true, true)}><ChevronsUp size={15} /></button></Tip>
+                          <Tip content="Bring forward (])"><button type="button" className="icon-button" aria-label="Bring forward" disabled={regions[0]?.id === current.id} onClick={() => restack(current.id, true)}><ArrowUp size={15} /></button></Tip>
+                          <Tip content="Send back ([)"><button type="button" className="icon-button" aria-label="Send back" disabled={regions.at(-1)?.id === current.id} onClick={() => restack(current.id, false)}><ArrowDown size={15} /></button></Tip>
+                          <Tip content="Send to back (Shift+[)"><button type="button" className="icon-button" aria-label="Send to back" disabled={regions.at(-1)?.id === current.id} onClick={() => restack(current.id, false, true)}><ChevronsDown size={15} /></button></Tip>
+                        </div>
+                      </details>
                     ) : null}
-                    <div className="layout-inspector-tools">
-                      <Tip content={current.locked ? 'Unlock (L)' : 'Lock: the assistant and drags leave it alone (L)'}><button type="button" className={cn('icon-button', current.locked && 'active')} aria-pressed={Boolean(current.locked)} aria-label="Lock the box" onClick={() => editRegion(current.id, { locked: !current.locked || undefined })}>{current.locked ? <Lock size={15} /> : <LockOpen size={15} />}</button></Tip>
-                      <Tip content="Bring to front (Shift+])"><button type="button" className="icon-button" aria-label="Bring to front" disabled={regions[0]?.id === current.id} onClick={() => restack(current.id, true, true)}><ChevronsUp size={15} /></button></Tip>
-                      <Tip content="Bring forward (])"><button type="button" className="icon-button" aria-label="Bring forward" disabled={regions[0]?.id === current.id} onClick={() => restack(current.id, true)}><ArrowUp size={15} /></button></Tip>
-                      <Tip content="Send back ([)"><button type="button" className="icon-button" aria-label="Send back" disabled={regions.at(-1)?.id === current.id} onClick={() => restack(current.id, false)}><ArrowDown size={15} /></button></Tip>
-                      <Tip content="Send to back (Shift+[)"><button type="button" className="icon-button" aria-label="Send to back" disabled={regions.at(-1)?.id === current.id} onClick={() => restack(current.id, false, true)}><ChevronsDown size={15} /></button></Tip>
-                      <Tip content="Duplicate (Ctrl+D)"><button type="button" className="icon-button" aria-label="Duplicate" onClick={() => duplicate(current.id)}><Copy size={15} /></button></Tip>
-                      <Tip content="Delete (Del)"><button type="button" className="icon-button" aria-label="Delete the box" disabled={current.locked} onClick={() => remove(current.id)}><Trash2 size={15} /></button></Tip>
-                    </div>
                   </div>
                 ) : null}
                 {boxes.length ? (
@@ -1203,11 +1265,10 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
                     <div className="layout-ref-card">
                       <SafeImg src={reference.url} alt="" draggable={false} />
                       <div><strong title={reference.name}>{reference.name}</strong><span>{reference.width} × {reference.height}</span></div>
-                      <button type="button" className="btn is-small" onClick={() => referenceInput.current?.click()}>Replace…</button>
-                      <button type="button" className="btn is-small" onClick={() => { void pasteImage(); }}>Paste</button>
+                      <button type="button" data-pop="image" className="btn is-small" onClick={(event) => openPop('image', event.currentTarget)}>Change</button>
                     </div>
                   ) : (
-                    <p className="layout-muted">Add an image to read its layout, lettering and look into boxes and {ming ? 'a style' : 'a summary'}. Paste or drop one anywhere here, too.</p>
+                    <p className="layout-muted">Add an image to read its layout, lettering and look into boxes and {ming ? 'a style' : 'a summary'}.{touch ? '' : ' Paste or drop one anywhere here, too.'}</p>
                   )}
                   <div className="layout-field">
                     <label htmlFor={fieldId('labels')}>Only look for (optional)</label>
@@ -1218,7 +1279,7 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
                     <button type="button" className="btn is-primary" onClick={() => extract()}><Sparkles size={14} /> Extract layout + prompt</button>
                     {reference ? <button type="button" className="btn" onClick={() => { void runAi('ocr', {}); }}><ScanText size={14} /> Lettering</button> : null}
                     {reference && current && !current.locked ? <button type="button" className="btn" onClick={() => snapBox()}>Fit box {pad2(numberOf(current))}</button> : null}
-                    {!reference ? <button type="button" className="btn" onClick={() => { void pasteImage(); }}><ClipboardPaste size={14} /> Paste image</button> : null}
+                    {!reference ? <button type="button" data-pop="image" className="btn" onClick={(event) => openPop('image', event.currentTarget)}><ImagePlus size={14} /> Add image</button> : null}
                   </div>
                 </section>
                 <section>
@@ -1260,16 +1321,23 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
               </div>
             ) : null}
           </div>
-        </div>
+        </div> : null}
       </div>
 
       {pop ? (
         <div className={cn('layout-pop', `is-${pop.kind}`)} style={{ left: pop.x, top: pop.y }} role="dialog" aria-label={pop.kind === 'menu' ? 'Box menu' : pop.kind}>
           {pop.kind === 'place' ? placeMenu : null}
-          {pop.kind === 'guides' ? (
-            <div role="menu" aria-label="Guides" className="layout-menu">
-              {GUIDES.map((guide) => <button key={guide.value} type="button" role="menuitemradio" aria-checked={prefs.guides === guide.value} className={cn('layout-menu-item', prefs.guides === guide.value && 'active')} onClick={() => { updatePrefs({ guides: guide.value }); setPop(null); }}>{guide.label}</button>)}
-            </div>
+          {pop.kind === 'start' ? (
+            <>
+              <p className="layout-pop-head"><strong>Start from a template</strong><span>Boxes placed for a common picture; rewrite their captions and words.</span></p>
+              <div className="layout-starter-list" role="menu">
+                {STARTERS.map((starter) => (
+                  <button key={starter.id} type="button" role="menuitem" className="layout-starter" onClick={() => { setPop(null); set(adaptState({ ...starterState(starter, latest.current.caption), style: latest.current.style, lighting: latest.current.lighting }, format)); say(`${starter.name} placed. Rewrite its captions and words for your picture.`, { action: { label: 'Undo', run: undo } }); }}>
+                    <strong>{starter.name}</strong><span>{starter.hint}</span>
+                  </button>
+                ))}
+              </div>
+            </>
           ) : null}
           {pop.kind === 'import' ? (
             <>
@@ -1281,6 +1349,50 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
               <textarea className="layout-pad" rows={4} value={pad} placeholder="Or paste a prompt or a picture here" aria-label="Paste pad" onChange={(event) => setPad(event.target.value)} />
               <div className="layout-actions"><button type="button" className="btn is-small is-primary" disabled={!pad.trim()} onClick={() => { const text = pad; setPad(''); setPop(null); void importText(text, 'the paste pad'); }}>Import</button></div>
             </>
+          ) : null}
+          {pop.kind === 'image' ? (
+            <div className="layout-image-pop">
+              {reference ? (
+                <>
+                  <div className="layout-ref-card">
+                    <SafeImg src={reference.url} alt="" draggable={false} />
+                    <div><strong title={reference.name}>{reference.name}</strong><span>{reference.width} × {reference.height} · never sent</span></div>
+                    <Tip content="Remove the reference"><button type="button" className="icon-button" aria-label="Remove the reference" onClick={() => { clearReference(); setPop(null); }}><X size={14} /></button></Tip>
+                  </div>
+                  <Segmented label="How the reference covers the board" value={prefs.fit} options={FITS} onChange={(fit) => updatePrefs({ fit })} />
+                  <label className="layout-range">Opacity<input type="range" min={0.05} max={1} step={0.05} value={prefs.opacity} aria-label="Reference opacity" onChange={(event) => updatePrefs({ opacity: Number(event.target.value) })} /></label>
+                </>
+              ) : (
+                <p className="layout-pop-head"><strong>A picture to trace over</strong><span>It sits under the boxes and is never sent with the prompt.{assist ? ' The AI tab can read its layout.' : ''}</span></p>
+              )}
+              <div className="layout-actions">
+                <button type="button" className={cn('btn is-small', !reference && 'is-primary')} onClick={() => referenceInput.current?.click()}><ImagePlus size={13} /> {reference ? 'Replace…' : touch ? 'Choose an image' : 'Choose a file…'}</button>
+                {canRead ? <button type="button" className="btn is-small" onClick={() => { void pasteImage(); }}><ClipboardPaste size={13} /> Paste</button> : null}
+                {assist ? <button type="button" className="btn is-small" onClick={() => { setPop(null); setTab('ai'); extract(); }}><Sparkles size={13} /> Extract layout</button> : null}
+              </div>
+              {spotPaste ? <PasteSpot label="Hold here, then tap Paste" onImage={(file) => { setPop(null); void handleFiles([file]); }} onMiss={missedPaste} /> : null}
+              {!touch ? <p className="layout-muted">Or press Ctrl+V, or drop an image on the board.</p> : null}
+            </div>
+          ) : null}
+          {pop.kind === 'more' ? (
+            <div role="menu" aria-label="Board tools" className="layout-menu">
+              {context.phone ? (
+                <>
+                  <button type="button" role="menuitem" className="layout-menu-item" disabled={!history.current.future.length} onClick={() => { redo(); setPop(null); }}>Redo</button>
+                  <button type="button" role="menuitem" className="layout-menu-item" data-pop="place" onClick={(event) => openPop('place', event.currentTarget)}>Place or split…</button>
+                  <button type="button" role="menuitem" className="layout-menu-item" disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => zoomStep(1)}>Zoom in<kbd>{Math.round(zoom * 100)}%</kbd></button>
+                  <button type="button" role="menuitem" className="layout-menu-item" disabled={zoom <= 1} onClick={() => zoomStep(-1)}>Zoom out</button>
+                  {zoom > 1 ? <button type="button" role="menuitem" className="layout-menu-item" onClick={() => { setZoom(1); setPop(null); }}>Fit the board</button> : null}
+                  <hr />
+                </>
+              ) : null}
+              <button type="button" role="menuitem" className="layout-menu-item" data-pop="import" onClick={(event) => openPop('import', event.currentTarget)}>Import a layout…<kbd>I</kbd></button>
+              <button type="button" role="menuitemcheckbox" aria-checked={prefs.snap} className={cn('layout-menu-item', prefs.snap && 'active')} onClick={() => updatePrefs({ snap: !prefs.snap })}>Snap to edges</button>
+              <p className="layout-pop-label">Guides</p>
+              {GUIDES.map((guide) => <button key={guide.value} type="button" role="menuitemradio" aria-checked={prefs.guides === guide.value} className={cn('layout-menu-item', prefs.guides === guide.value && 'active')} onClick={() => updatePrefs({ guides: guide.value })}>{guide.label}</button>)}
+              <hr />
+              <button type="button" role="menuitem" className="layout-menu-item is-danger" disabled={!regions.length && !state.caption && !state.style} onClick={() => { setPop(null); set({ ...emptyState(), regions: regions.filter((item) => item.locked) }); setSelected(null); say('Cleared. Undo brings it back; locked boxes stay.', { action: { label: 'Undo', run: undo } }); }}>Clear the layout</button>
+            </div>
           ) : null}
           {pop.kind === 'menu' && menuBox ? (
             <div role="menu" aria-label={`Box ${pad2(numberOf(menuBox))}`} className="layout-menu">
@@ -1300,7 +1412,6 @@ function LayoutPanel({ context, close }: { context: ExtensionContext; close: () 
         </div>
       ) : null}
 
-      {job ? <AiCard job={job} onStop={() => stopAi()} /> : null}
       {notice ? (
         <p className={cn('layout-status', notice.tone === 'warning' && 'is-warning')} role="status">
           {notice.text}
